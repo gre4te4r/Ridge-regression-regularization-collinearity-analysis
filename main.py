@@ -1,175 +1,250 @@
 """
-Chuong trinh chinh (main.py) - TV2:
-Khao sat he phuong trinh tuyen tinh trong hoi quy Ridge voi Jacobi va Gauss-Seidel.
-Thuc hien:
-- Sinh/load 5 bo du lieu thuc nghiem.
-- Xay dung 9 he phuong trinh tuyen tinh Aw = b.
-- Chay 18 luot thuc nghiem (Jacobi va Gauss-Seidel cho tung he).
-- Tinh toan toan bo cac chi so: spectral_radius, iterations, residual, solution_error, runtime.
-- Xuat ket qua ra file CSV tai thu muc results/.
+Chuong trinh chinh (main.py) — Pipeline day du TV2 & TV3:
+1. Sinh va luu 5 bo du lieu thuc nghiem chuan vao data/raw/.
+2. Xay dung 9 he phuong trinh Ridge Aw = b (TN1, TN2, TN3).
+3. Chay thuat toan Jacobi, Gauss-Seidel (TV2) va SOR (TV3) voi nguong tol=1e-10, max_iter=20000.
+4. Xuat cac bang ket qua chuan hoa vao results/tables/:
+   - tv2_results.csv
+   - tv3_sor_results.csv
+   - tv4_combined_results.csv
+5. Ve 3 bieu do bao cao chuan vao results/figures/.
 """
 
 import time
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import Any, Dict, List
+
 import numpy as np
 import pandas as pd
 
-from src.generate_data import generate_data, save_dataset_to_csv
-from src.ridge import build_ridge_system, is_positive_definite
-from src.jacobi import jacobi
 from src.gauss_seidel import gauss_seidel
+from src.generate_data import generate_data, save_dataset_to_csv
+from src.jacobi import jacobi
 from src.metrics import (
     compute_condition_number,
-    compute_relative_residual,
     compute_solution_error,
     solve_reference,
 )
+from src.plotting import generate_report_figures
+from src.ridge import build_ridge_system
+from src.sor import sor
+
+ROOT = Path(__file__).resolve().parent
+DATA_RAW_DIR = ROOT / "data" / "raw"
+TABLES_DIR = ROOT / "results" / "tables"
+FIGURES_DIR = ROOT / "results" / "figures"
+
+TN3_OMEGAS = (0.8, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 1.95, 2.05)
+OUTPUT_COLUMNS = [
+    "experiment",
+    "dataset",
+    "r",
+    "lambda",
+    "algorithm",
+    "omega",
+    "cond_A",
+    "spectral_radius",
+    "iterations",
+    "residual",
+    "solution_error",
+    "status",
+    "runtime_ms",
+]
+ALGO_ORDER = {"Jacobi": 0, "Gauss-Seidel": 1, "SOR": 2}
+STATUS_VI = {
+    "converged": "Hoi tu",
+    "diverged": "Phan ky",
+    "not_converged": "Chua hoi tu",
+}
 
 
-def run_tv2_benchmarks(data_dir: str = "data/raw", results_dir: str = "results") -> pd.DataFrame:
-    """
-    Chay toan bo 9 he phuong trinh thuoc 3 thi nghiem (18 luot chay):
-    - TN1: r = 0.97, seed = 4201, lambda in [0.01, 0.1, 1.0, 10.0, 100.0] (5 he)
-    - TN2: r in [0.10, 0.60, 0.97], seed tuong ung [5201, 5202, 5203], lambda = 1.0 (3 he)
-    - TN3: r = 0.97, seed = 6201, lambda = 1.0 (1 he baseline cho TV3)
-    """
-    raw_path = Path(data_dir)
-    res_path = Path(results_dir)
-    raw_path.mkdir(parents=True, exist_ok=True)
-    res_path.mkdir(parents=True, exist_ok=True)
+def _build_experiment_systems(data_dir: Path) -> List[Dict[str, Any]]:
+    data_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Dinh nghia danh sach cac thi nghiem
-    # Dung chung mot bo du lieu cho TN1 (tat ca cac lambda)
-    X_tn1, y_tn1 = generate_data(r=0.97, seed=4201)
-    save_dataset_to_csv(X_tn1, y_tn1, raw_path / "TN1_r0.97_seed4201.csv")
+    datasets = {
+        "TN1_r0.97_seed4201": (0.97, 4201),
+        "TN2_r0.10_seed5201": (0.10, 5201),
+        "TN2_r0.60_seed5202": (0.60, 5202),
+        "TN2_r0.97_seed5203": (0.97, 5203),
+        "TN3_r0.97_seed6201": (0.97, 6201),
+    }
+    loaded: Dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for name, (r_val, seed) in datasets.items():
+        X, y = generate_data(n=80, p=3, r=r_val, seed=seed)
+        save_dataset_to_csv(X, y, data_dir / f"{name}.csv")
+        loaded[name] = (X, y)
 
-    # Cac bo du lieu cho TN2
-    X_tn2_low, y_tn2_low = generate_data(r=0.10, seed=5201)
-    save_dataset_to_csv(X_tn2_low, y_tn2_low, raw_path / "TN2_r0.10_seed5201.csv")
+    systems: List[Dict[str, Any]] = []
+    # TN1: thay doi lambda tren bo du lieu tuong quan cao
+    for lam in (0.01, 0.1, 1.0, 10.0, 100.0):
+        X, y = loaded["TN1_r0.97_seed4201"]
+        systems.append({
+            "exp": "TN1",
+            "dataset": "TN1_r0.97_seed4201",
+            "r": 0.97,
+            "lam": lam,
+            "X": X,
+            "y": y,
+            "omegas": (1.2,),
+        })
 
-    X_tn2_mid, y_tn2_mid = generate_data(r=0.60, seed=5202)
-    save_dataset_to_csv(X_tn2_mid, y_tn2_mid, raw_path / "TN2_r0.60_seed5202.csv")
+    # TN2: thay doi muc tuong quan r, giu lambda = 1.0
+    for name, r_val in (
+        ("TN2_r0.10_seed5201", 0.10),
+        ("TN2_r0.60_seed5202", 0.60),
+        ("TN2_r0.97_seed5203", 0.97),
+    ):
+        X, y = loaded[name]
+        systems.append({
+            "exp": "TN2",
+            "dataset": name,
+            "r": r_val,
+            "lam": 1.0,
+            "X": X,
+            "y": y,
+            "omegas": (1.2,),
+        })
 
-    X_tn2_high, y_tn2_high = generate_data(r=0.97, seed=5203)
-    save_dataset_to_csv(X_tn2_high, y_tn2_high, raw_path / "TN2_r0.97_seed5203.csv")
+    # TN3: khao sat luoi omega cho SOR tren cung mot he
+    X, y = loaded["TN3_r0.97_seed6201"]
+    systems.append({
+        "exp": "TN3",
+        "dataset": "TN3_r0.97_seed6201",
+        "r": 0.97,
+        "lam": 1.0,
+        "X": X,
+        "y": y,
+        "omegas": TN3_OMEGAS,
+    })
+    return systems
 
-    # Bo du lieu cho TN3
-    X_tn3, y_tn3 = generate_data(r=0.97, seed=6201)
-    save_dataset_to_csv(X_tn3, y_tn3, raw_path / "TN3_r0.97_seed6201.csv")
 
-    experiment_systems = [
-        # TN1: thay doi lambda tren bo du lieu co tuong quan cao
-        {"exp": "TN1", "dataset": "TN1_r0.97_seed4201", "r": 0.97, "lam": 0.01, "X": X_tn1, "y": y_tn1},
-        {"exp": "TN1", "dataset": "TN1_r0.97_seed4201", "r": 0.97, "lam": 0.10, "X": X_tn1, "y": y_tn1},
-        {"exp": "TN1", "dataset": "TN1_r0.97_seed4201", "r": 0.97, "lam": 1.00, "X": X_tn1, "y": y_tn1},
-        {"exp": "TN1", "dataset": "TN1_r0.97_seed4201", "r": 0.97, "lam": 10.00, "X": X_tn1, "y": y_tn1},
-        {"exp": "TN1", "dataset": "TN1_r0.97_seed4201", "r": 0.97, "lam": 100.00, "X": X_tn1, "y": y_tn1},
+def _record_row(
+    exp: str,
+    dataset: str,
+    r_val: float,
+    lam: float,
+    algorithm: str,
+    omega: float | None,
+    cond_A: float,
+    rho: float,
+    iterations: int,
+    residual: float,
+    sol_error: float,
+    status: str,
+    runtime_ms: float,
+) -> Dict[str, Any]:
+    return {
+        "experiment": exp,
+        "dataset": dataset,
+        "r": r_val,
+        "lambda": lam,
+        "algorithm": algorithm,
+        "omega": omega,
+        "cond_A": cond_A,
+        "spectral_radius": rho,
+        "iterations": iterations,
+        "residual": residual,
+        "solution_error": sol_error,
+        "status": status,
+        "runtime_ms": round(runtime_ms, 3),
+    }
 
-        # TN2: thay doi muc tuong quan r, giu lambda = 1
-        {"exp": "TN2", "dataset": "TN2_r0.10_seed5201", "r": 0.10, "lam": 1.00, "X": X_tn2_low, "y": y_tn2_low},
-        {"exp": "TN2", "dataset": "TN2_r0.60_seed5202", "r": 0.60, "lam": 1.00, "X": X_tn2_mid, "y": y_tn2_mid},
-        {"exp": "TN2", "dataset": "TN2_r0.97_seed5203", "r": 0.97, "lam": 1.00, "X": X_tn2_high, "y": y_tn2_high},
 
-        # TN3: baseline tren bo du lieu seed 6201, lambda = 1
-        {"exp": "TN3", "dataset": "TN3_r0.97_seed6201", "r": 0.97, "lam": 1.00, "X": X_tn3, "y": y_tn3},
-    ]
+def run_pipeline(
+    data_dir: Path = DATA_RAW_DIR,
+    tables_dir: Path = TABLES_DIR,
+    figures_dir: Path = FIGURES_DIR,
+) -> pd.DataFrame:
+    """Chay tron bo thuc nghiem TV2 & TV3, xuat CSV va ve 3 bieu do bao cao."""
+    tables_dir.mkdir(parents=True, exist_ok=True)
+    figures_dir.mkdir(parents=True, exist_ok=True)
 
+    systems = _build_experiment_systems(data_dir)
     records: List[Dict[str, Any]] = []
 
-    print("=" * 105)
-    print(f"{'Exp':<5} | {'Dataset':<20} | {'r':<4} | {'lambda':<6} | {'Alg':<12} | {'kappa2(A)':<9} | {'rho(M)':<8} | {'Iter':<5} | {'Status':<13} | {'Residual':<10} | {'Sol Error':<10} | {'Time (ms)':<9}")
-    print("=" * 105)
+    print("=" * 116)
+    print(
+        f"{'Exp':<4} | {'r':<4} | {'lambda':<6} | {'Method':<18} | "
+        f"{'kappa2(A)':<9} | {'rho(M)':<8} | {'Iter':<5} | {'Status':<11} | "
+        f"{'Residual':<10} | {'Sol Error':<10} | {'Time (ms)':<9}"
+    )
+    print("=" * 116)
 
-    for item in experiment_systems:
+    for item in systems:
         exp = item["exp"]
         ds_name = item["dataset"]
         r_val = item["r"]
-        lam_val = item["lam"]
-        X = item["X"]
-        y = item["y"]
-
-        A, b = build_ridge_system(X, y, lam=lam_val)
+        lam = item["lam"]
+        A, b = build_ridge_system(item["X"], item["y"], lam=lam)
         cond_A = compute_condition_number(A)
         w_ref = solve_reference(A, b)
 
-        # Chay Jacobi
+        # TV2: Jacobi
         t0 = time.perf_counter()
-        w_j, it_j, res_j, rho_j, status_j, _ = jacobi(A, b, tol=1e-10, max_iter=20000)
+        w_j, it_j, res_j, rho_j, st_j, _ = jacobi(A, b, tol=1e-10, max_iter=20000)
         t_j = (time.perf_counter() - t0) * 1000.0
         err_j = compute_solution_error(w_j, w_ref)
+        records.append(_record_row(exp, ds_name, r_val, lam, "Jacobi", None, cond_A, rho_j, it_j, res_j, err_j, st_j, t_j))
+        print(
+            f"{exp:<4} | {r_val:<4.2f} | {lam:<6.2f} | {'Jacobi':<18} | "
+            f"{cond_A:<9.3f} | {rho_j:<8.4f} | {it_j:<5d} | {STATUS_VI[st_j]:<11} | "
+            f"{res_j:<10.2e} | {err_j:<10.2e} | {t_j:<9.3f}"
+        )
 
-        records.append({
-            "experiment": exp,
-            "dataset": ds_name,
-            "r": r_val,
-            "lambda": lam_val,
-            "algorithm": "Jacobi",
-            "cond_A": cond_A,
-            "spectral_radius": rho_j,
-            "iterations": it_j,
-            "residual": res_j,
-            "solution_error": err_j,
-            "status": status_j,
-            "runtime": round(t_j, 3),
-        })
-
-        st_j_display = "Phân kỳ" if status_j == "diverged" else ("Hội tụ" if status_j == "converged" else "Chưa hội tụ")
-        print(f"{exp:<5} | {ds_name:<20} | {r_val:<4.2f} | {lam_val:<6.2f} | {'Jacobi':<12} | {cond_A:<9.2f} | {rho_j:<8.4f} | {it_j:<5d} | {st_j_display:<13} | {res_j:<10.2e} | {err_j:<10.2e} | {t_j:<9.3f}")
-
-        # Chay Gauss-Seidel
+        # TV2: Gauss-Seidel
         t0 = time.perf_counter()
-        w_g, it_g, res_g, rho_g, status_g, _ = gauss_seidel(A, b, tol=1e-10, max_iter=20000)
+        w_g, it_g, res_g, rho_g, st_g, _ = gauss_seidel(A, b, tol=1e-10, max_iter=20000)
         t_g = (time.perf_counter() - t0) * 1000.0
         err_g = compute_solution_error(w_g, w_ref)
+        records.append(_record_row(exp, ds_name, r_val, lam, "Gauss-Seidel", None, cond_A, rho_g, it_g, res_g, err_g, st_g, t_g))
+        print(
+            f"{exp:<4} | {r_val:<4.2f} | {lam:<6.2f} | {'Gauss-Seidel':<18} | "
+            f"{cond_A:<9.3f} | {rho_g:<8.4f} | {it_g:<5d} | {STATUS_VI[st_g]:<11} | "
+            f"{res_g:<10.2e} | {err_g:<10.2e} | {t_g:<9.3f}"
+        )
 
-        records.append({
-            "experiment": exp,
-            "dataset": ds_name,
-            "r": r_val,
-            "lambda": lam_val,
-            "algorithm": "Gauss-Seidel",
-            "cond_A": cond_A,
-            "spectral_radius": rho_g,
-            "iterations": it_g,
-            "residual": res_g,
-            "solution_error": err_g,
-            "status": status_g,
-            "runtime": round(t_g, 3),
-        })
+        # TV3: SOR
+        for omega in item["omegas"]:
+            t0 = time.perf_counter()
+            w_s, it_s, res_s, rho_s, st_s, _ = sor(A, b, omega=omega, tol=1e-10, max_iter=20000)
+            t_s = (time.perf_counter() - t0) * 1000.0
+            err_s = compute_solution_error(w_s, w_ref)
+            records.append(_record_row(exp, ds_name, r_val, lam, "SOR", omega, cond_A, rho_s, it_s, res_s, err_s, st_s, t_s))
+            label = f"SOR (w={omega:g})"
+            print(
+                f"{exp:<4} | {r_val:<4.2f} | {lam:<6.2f} | {label:<18} | "
+                f"{cond_A:<9.3f} | {rho_s:<8.4f} | {it_s:<5d} | {STATUS_VI[st_s]:<11} | "
+                f"{res_s:<10.2e} | {err_s:<10.2e} | {t_s:<9.3f}"
+            )
 
-        st_g_display = "Phân kỳ" if status_g == "diverged" else ("Hội tụ" if status_g == "converged" else "Chưa hội tụ")
-        print(f"{exp:<5} | {ds_name:<20} | {r_val:<4.2f} | {lam_val:<6.2f} | {'Gauss-Seidel':<12} | {cond_A:<9.2f} | {rho_g:<8.4f} | {it_g:<5d} | {st_g_display:<13} | {res_g:<10.2e} | {err_g:<10.2e} | {t_g:<9.3f}")
+    print("=" * 116)
 
-    print("=" * 105)
+    df_all = pd.DataFrame(records, columns=OUTPUT_COLUMNS)
+    df_all["_algo_order"] = df_all["algorithm"].map(ALGO_ORDER)
+    df_all = (
+        df_all.sort_values(
+            ["experiment", "r", "lambda", "_algo_order", "omega"],
+            na_position="first",
+            kind="stable",
+        )
+        .drop(columns=["_algo_order"])
+        .reset_index(drop=True)
+    )
 
-    df_results = pd.DataFrame(records)
+    df_tv2 = df_all.loc[df_all["algorithm"].isin(["Jacobi", "Gauss-Seidel"])].reset_index(drop=True)
+    df_tv3 = df_all.loc[df_all["algorithm"] == "SOR"].reset_index(drop=True)
 
-    # Chuan hoa cac cot xuat ra dung theo yeu cau Section 10
-    output_columns = [
-        "experiment",
-        "dataset",
-        "r",
-        "lambda",
-        "algorithm",
-        "spectral_radius",
-        "iterations",
-        "residual",
-        "solution_error",
-        "status",
-        "runtime",
-    ]
-    df_export = df_results[output_columns]
+    df_tv2.to_csv(tables_dir / "tv2_results.csv", index=False)
+    df_tv3.to_csv(tables_dir / "tv3_sor_results.csv", index=False)
+    df_all.to_csv(tables_dir / "tv4_combined_results.csv", index=False)
 
-    out_csv = res_path / "tv2_experiment_results.csv"
-    df_export.to_csv(out_csv, index=False)
-    print(f"\nDa xuat toan bo ket qua 18 luot chay vao: {out_csv}")
+    figures = generate_report_figures(df_all, figures_dir)
 
-    # Xuat them ban co them cot cond_A de de theo doi
-    df_results.to_csv(res_path / "tv2_full_metrics.csv", index=False)
-
-    return df_results
+    print(f"\nDa xuat bang ket qua vao: {tables_dir}")
+    print(f"Da xuat {len(figures)} bieu do bao cao vao: {figures_dir}")
+    return df_all
 
 
 if __name__ == "__main__":
-    df = run_tv2_benchmarks()
+    run_pipeline()
