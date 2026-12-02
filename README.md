@@ -24,7 +24,7 @@ Dự án này là mã nguồn và kết quả thực nghiệm đầy đủ của
    - **TN1** ($\omega = 1.2$, thay đổi $\lambda \in \{0.01, 0.1, 1, 10, 100\}$): 5 lượt chạy.
    - **TN2** ($\omega = 1.2$, thay đổi $r \in \{0.10, 0.60, 0.97\}$ tại $\lambda = 1$): 3 lượt chạy.
    - **TN3** (quét lưới 10 giá trị $\omega \in \{0.8, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 1.95, 2.05\}$ tại $r = 0.97, \lambda = 1$): 10 lượt chạy.
-4. **Tổng hợp dữ liệu & xuất biểu đồ báo cáo:** Gộp toàn bộ 36 lượt chạy theo schema thống nhất vào `results/tables/tv4_combined_results.csv` và vẽ 3 biểu đồ chuẩn của báo cáo vào `results/figures/`.
+4. **Tổng hợp dữ liệu & xuất biểu đồ báo cáo:** Gộp toàn bộ 36 lượt chạy theo schema thống nhất vào `results/tables/tv4_combined_results.csv` và vẽ 4 biểu đồ chuẩn của báo cáo vào `results/figures/`.
 
 ---
 
@@ -49,7 +49,7 @@ BTL PPT/
 │   ├── gauss_seidel.py                   # Thuật toán lặp Gauss-Seidel bằng NumPy (TV2)
 │   ├── sor.py                            # Thuật toán lặp SOR bằng NumPy (TV3)
 │   ├── metrics.py                        # Phần dư, bán kính phổ, số điều kiện, sai số & nghiệm tham chiếu
-│   └── plotting.py                       # Vẽ 3 biểu đồ chuẩn của báo cáo (300 DPI)
+│   └── plotting.py                       # Vẽ 4 biểu đồ chuẩn của báo cáo (300 DPI)
 │
 ├── tests/                                # Bộ kiểm thử tự động (16 Unit Tests)
 │   ├── test_algorithms.py                # 14 unit tests cho hệ Ridge, Jacobi & Gauss-Seidel (TV2)
@@ -60,10 +60,11 @@ BTL PPT/
 │   │   ├── tv2_results.csv               # 18 lượt chạy Jacobi & Gauss-Seidel (TV2)
 │   │   ├── tv3_sor_results.csv           # 18 lượt chạy SOR trên TN1-TN3 (TV3)
 │   │   └── tv4_combined_results.csv      # Bảng gộp đầy đủ 36 lượt chạy bàn giao TV4
-│   └── figures/                          # 3 biểu đồ chuẩn chèn báo cáo
+│   └── figures/                          # 4 biểu đồ chuẩn chèn báo cáo
 │       ├── hinh1_tn1_condition_number.png    # Hình 1: Số điều kiện kappa_2(A) theo lambda (TN1)
 │       ├── hinh2_tn1_spectral_radius.png     # Hình 2: Bán kính phổ Jacobi, GS, SOR theo lambda (TN1)
-│       └── hinh3_tn3_sor_stability.png       # Hình 3: Bán kính phổ SOR theo omega (TN3)
+│       ├── hinh3_tn2_spectral_radius.png     # Hình 3: Bán kính phổ Jacobi, GS, SOR theo mức tương quan r (TN2)
+│       └── hinh4_tn3_sor_stability.png       # Hình 4: Bán kính phổ SOR theo omega (TN3)
 │
 ├── main.py                               # Pipeline thống nhất: sinh dữ liệu -> TV2 -> TV3 -> xuất bảng & biểu đồ
 ├── requirements.txt                      # Danh sách thư viện phụ thuộc (numpy, scipy, pandas, matplotlib)
@@ -147,7 +148,7 @@ Một lệnh duy nhất này sẽ tự động:
 1. Sinh và lưu 5 bộ dữ liệu chuẩn vào `data/raw/`.
 2. Chạy đầy đủ 36 lượt thực nghiệm cho Jacobi, Gauss–Seidel (TV2) và SOR (TV3) trên TN1–TN3.
 3. Xuất 3 bảng CSV đồng nhất cột (`tv2_results.csv`, `tv3_sor_results.csv`, `tv4_combined_results.csv`) vào `results/tables/`.
-4. Vẽ 3 biểu đồ chuẩn của báo cáo (300 DPI) vào `results/figures/`.
+4. Vẽ 4 biểu đồ chuẩn của báo cáo (300 DPI) vào `results/figures/`.
 
 ---
 
@@ -225,7 +226,8 @@ Toàn bộ số liệu dưới đây được trích xuất từ `results/tables
 ### Biểu đồ báo cáo (`results/figures/`)
 - [Hình 1 — Ảnh hưởng của điều chuẩn lên số điều kiện (TN1)](results/figures/hinh1_tn1_condition_number.png)
 - [Hình 2 — Bán kính phổ của ma trận lặp theo $\lambda$ (TN1)](results/figures/hinh2_tn1_spectral_radius.png)
-- [Hình 3 — Độ ổn định của SOR theo hệ số thư giãn (TN3)](results/figures/hinh3_tn3_sor_stability.png)
+- [Hình 3 — Bán kính phổ của ma trận lặp theo mức tương quan $r$ (TN2)](results/figures/hinh3_tn2_spectral_radius.png)
+- [Hình 4 — Độ ổn định của SOR theo hệ số thư giãn (TN3)](results/figures/hinh4_tn3_sor_stability.png)
 
 ---
 
@@ -239,4 +241,4 @@ Toàn bộ số liệu dưới đây được trích xuất từ `results/tables
 ### Sản phẩm bàn giao TV3
 1. Cài đặt độc lập SOR (`src/sor.py`) bằng NumPy thuần cùng bộ kiểm thử (`tests/test_sor.py`).
 2. Tích hợp trọn bộ thực nghiệm TN1–TN3 và module vẽ biểu đồ báo cáo (`src/plotting.py`) vào pipeline thống nhất `main.py`.
-3. Bảng dữ liệu tổng hợp 36 lượt chạy (`results/tables/tv4_combined_results.csv`) và 3 biểu đồ báo cáo (`results/figures/`) sẵn sàng bàn giao cho TV4.
+3. Bảng dữ liệu tổng hợp 36 lượt chạy (`results/tables/tv4_combined_results.csv`) và 4 biểu đồ báo cáo (`results/figures/`) sẵn sàng bàn giao cho TV4.

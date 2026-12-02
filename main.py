@@ -7,7 +7,7 @@ Chuong trinh chinh (main.py) — Pipeline day du TV2 & TV3:
    - tv2_results.csv
    - tv3_sor_results.csv
    - tv4_combined_results.csv
-5. Ve 3 bieu do bao cao chuan vao results/figures/.
+5. Ve 4 bieu do bao cao chuan vao results/figures/.
 """
 
 import time
@@ -156,7 +156,7 @@ def run_pipeline(
     tables_dir: Path = TABLES_DIR,
     figures_dir: Path = FIGURES_DIR,
 ) -> pd.DataFrame:
-    """Chay tron bo thuc nghiem TV2 & TV3, xuat CSV va ve 3 bieu do bao cao."""
+    """Chay tron bo thuc nghiem TV2 & TV3, xuat CSV va ve 4 bieu do bao cao."""
     tables_dir.mkdir(parents=True, exist_ok=True)
     figures_dir.mkdir(parents=True, exist_ok=True)
 
